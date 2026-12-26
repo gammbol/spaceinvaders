@@ -39,7 +39,7 @@ bool get_bool(json_object* o, const char* k, bool& result) {
 void nonblock(int fd) { int flags = fcntl(fd, F_GETFL); if (flags == -1 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1) throw std::runtime_error("fcntl failed"); }
 json_object* world(const game::Match& m) {
     auto* out = object("state");
-    json_object_object_add(out, "tick", json_object_new_uint64(m.tick));
+    json_object_object_add(out, "tick", json_object_new_int64(static_cast<int64_t>(m.tick)));
     auto* players = json_object_new_array();
     for (const auto& p : m.players) { auto* v = json_object_new_object(); number(v,"x",p.x); number(v,"y",p.y); integer(v,"lives",p.lives); json_object_array_add(players,v); }
     json_object_object_add(out,"players",players);
@@ -139,7 +139,7 @@ void Server::command(Client& c, json_object* o) {
         std::vector<std::pair<std::string,unsigned long long>> ranking(scores_.all().begin(),scores_.all().end());
         std::sort(ranking.begin(),ranking.end(),[](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
         if (ranking.size() > 10) ranking.resize(10);
-        for (const auto& [name, wins] : ranking) { auto* item = json_object_new_object(); string(item,"name",name); json_object_object_add(item,"wins",json_object_new_uint64(wins)); json_object_array_add(list,item); }
+        for (const auto& [name, wins] : ranking) { auto* item = json_object_new_object(); string(item,"name",name); json_object_object_add(item,"wins",json_object_new_int64(static_cast<int64_t>(wins))); json_object_array_add(list,item); }
         json_object_object_add(msg,"scores",list); send(c,msg); return;
     }
     if (type == "create_room") {
