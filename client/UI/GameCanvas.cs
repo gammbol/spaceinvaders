@@ -7,7 +7,7 @@ namespace SpaceInvadersClient.UI;
 public sealed class GameCanvas : Control
 {
     public GameState? State { get; set; }
-    public int You { get; set; }
+    public int You { get; set; } = -1;
     private static readonly Color Own = Color.FromArgb(100, 177, 255);
     private static readonly Color Enemy = Color.FromArgb(255, 115, 145);
 
@@ -57,13 +57,13 @@ public sealed class GameCanvas : Control
         }
         foreach (Projectile p in State.Projectiles)
         {
-            using var brush = new SolidBrush(p.Owner == You ? Own : Enemy);
+            using var brush = new SolidBrush((You < 0 ? p.Owner == 0 : p.Owner == You) ? Own : Enemy);
             g.FillRectangle(brush, p.X - 3, p.Y - 6, 6, 12);
         }
         for (int i = 0; i < State.Players.Length; i++)
         {
             Player p = State.Players[i];
-            using var brush = new SolidBrush(i == You ? Own : Enemy);
+            using var brush = new SolidBrush((You < 0 ? i == 0 : i == You) ? Own : Enemy);
             g.FillRectangle(brush, p.X - 20, p.Y - 10, 40, 20);
             g.FillRectangle(Brushes.AliceBlue, p.X - 5, p.Y - 4, 10, 8);
         }

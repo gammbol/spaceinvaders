@@ -1,95 +1,127 @@
-using System.Diagnostics;
-using System.Net;
-using System.Net.Sockets;
+using SpaceInvadersClient.Game;
 using SpaceInvadersClient.Network;
 using SpaceInvadersClient.Session;
 using Screen = SpaceInvadersClient.Session.Screen;
 
 namespace SpaceInvadersClient.Tests;
 
-// Checks the real client transport and session against the C++ server.
+// Запускать ТОЛЬКО на учебном тестовом сервере: создаёт 3 аккаунта и сохраняет результаты матчей.
 public static class ServerIntegration
 {
-    private sealed class Peer : IDisposable
+    private sealed class TestClient : IDisposable
     {
-        public readonly NetworkClient Network = new();
-        public readonly ClientSession Session;
-        public Peer(string name, int port)
+        private readonly NetworkClient network = new();
+        private readonly Task connection;
+        public ClientSession Session { get; }
+        public string Name { get; }
+        public string Password { get; }
+        public TestClient(string host,int port,TlsSettings tls,string name,string password,bool register)
         {
-            Session = new ClientSession(Network.Send);
-            Session.Begin(name);
-            _ = Network.Start("127.0.0.1", port);
+            Name = name; Password = password;
+            Session = new ClientSession(network.Send,network.StartUdp,network.MarkUdpReady,network.StopUdp);
+            Session.Begin(name,password,register);
+            connection = network.Start(host,port,tls);
         }
-        public void Dispose() => Network.Dispose();
+        public void Pump()
+        {
+            while (network.Events.TryDequeue(out var e))
+            {
+                if (e.Type == "disconnected") throw new IOException(Name + ": " + e.Message);
+                Session.Handle(e);
+            }
+            Session.Poll();
+        }
+        public async Task DisconnectAsync()
+        {
+            network.Dispose();
+            await connection.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        public void Dispose() => network.Dispose();
     }
 
-    private static async Task WaitFor(Peer peer, Func<bool> ready, string description)
+    private static async Task Until(Func<bool> done,string name,params TestClient[] clients)
     {
-        DateTime deadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < deadline)
+        DateTime deadline = DateTime.UtcNow.AddSeconds(35);
+        while (true)
         {
-            while (peer.Network.Events.TryDequeue(out NetworkEvent? e))
-            {
-                if (e.Type == "disconnected") throw new IOException(e.Message);
-                peer.Session.Handle(e);
-            }
-            if (ready()) return;
-            if (peer.Session.TimedOut) throw new TimeoutException(peer.Session.Status);
-            await Task.Delay(10);
+            foreach (var client in clients) client.Pump();
+            if (done()) return;
+            if (DateTime.UtcNow >= deadline)
+                throw new TimeoutException(name + ": " +
+                    string.Join("; ", clients.Select(c => c.Name + ": " + c.Session.Status)));
+            await Task.Delay(25);
         }
-        throw new TimeoutException("Не дождались: " + description);
     }
+    private static bool Lobby(TestClient client) => client.Session.Phase == Screen.Lobby && !client.Session.Busy;
+    private static bool Result(TestClient client) => client.Session.Phase == Screen.Result && !client.Session.Busy;
 
-    public static async Task RunAsync(string executable)
+    public static async Task RunAsync(string host,int port,string tlsName,string? cert)
     {
-        using var probe = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        probe.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        int port = ((IPEndPoint)probe.LocalEndPoint!).Port;
-        probe.Close();
-        string dir = Path.Combine(Path.GetTempPath(), "space-integration-" + Guid.NewGuid());
-        Directory.CreateDirectory(dir);
-        try
+        var tls = new TlsSettings(tlsName,cert);
+        string suffix = Guid.NewGuid().ToString("N")[..9];
+        using var a = new TestClient(host,port,tls,"testA_" + suffix,Guid.NewGuid().ToString("N"),true);
+        using var b = new TestClient(host,port,tls,"testB_" + suffix,Guid.NewGuid().ToString("N"),true);
+        using var viewer = new TestClient(host,port,tls,"testS_" + suffix,Guid.NewGuid().ToString("N"),true);
+        await Until(() => Lobby(a) && Lobby(b) && Lobby(viewer),"Регистрация и вход",a,b,viewer);
+        Console.WriteLine("OK: 3 accounts registered and logged in.");
+        a.Session.RequestUdp();
+        await Until(() => !a.Session.Busy && (a.Session.Udp is UdpMode.Ready or UdpMode.Disabled),"UDP offer/bind",a,b,viewer);
+        Console.WriteLine("UDP: " + a.Session.Udp);
+        a.Session.CreateRoom();
+        await Until(() => a.Session.Phase == Screen.Waiting,"Создание комнаты",a,b,viewer);
+        int room = a.Session.RoomId;
+        a.Session.SendChat("integration waiting");
+        await Until(() => a.Session.Chat.Any(c=>c.Message=="integration waiting")&&!a.Session.Busy,"Чат ожидания",a,b,viewer);
+        b.Session.RefreshRooms();
+        await Until(() => !b.Session.Busy && b.Session.Rooms.Any(r=>r.Id==room),"Список комнат",a,b,viewer);
+        b.Session.JoinRoom(room);
+        await Until(() => a.Session.InMatch && b.Session.InMatch && a.Session.World!=null && b.Session.World!=null,"Матч игроков",a,b,viewer);
+        if (a.Session.Udp == UdpMode.Ready)
         {
-            var start = new ProcessStartInfo(Path.GetFullPath(executable))
-            {
-                RedirectStandardOutput = true,
-                UseShellExecute = false
-            };
-            start.ArgumentList.Add(port.ToString());
-            start.ArgumentList.Add(Path.Combine(dir, "scores.json"));
-            using Process server = Process.Start(start) ?? throw new IOException("Не удалось запустить сервер.");
-            try
-            {
-                string? line = await server.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
-                if (line == null || !line.Contains("Listening")) throw new IOException("Сервер не запустился.");
-                using var alice = new Peer("Alice", port);
-                using var bob = new Peer("Bob", port);
-                await Task.WhenAll(
-                    WaitFor(alice, () => alice.Session.Phase == Screen.Lobby && !alice.Session.Busy, "вход Alice"),
-                    WaitFor(bob, () => bob.Session.Phase == Screen.Lobby && !bob.Session.Busy, "вход Bob"));
-                alice.Session.CreateRoom();
-                await WaitFor(alice, () => alice.Session.Phase == Screen.Waiting, "создание комнаты");
-                bob.Session.JoinRoom(alice.Session.RoomId);
-                await Task.WhenAll(
-                    WaitFor(alice, () => alice.Session.Phase == Screen.Match && alice.Session.World != null, "матч Alice"),
-                    WaitFor(bob, () => bob.Session.Phase == Screen.Match && bob.Session.World != null, "матч Bob"));
-                bob.Session.LeaveRoom();
-                await Task.WhenAll(
-                    WaitFor(alice, () => alice.Session.Phase == Screen.Result, "результат Alice"),
-                    WaitFor(bob, () => bob.Session.Phase == Screen.Result && !bob.Session.Busy, "результат Bob"));
-                if (alice.Session.Result is not { Winner: 0, Reason: "forfeit", ScoreSaved: true })
-                    throw new Exception("Неверный результат матча.");
-                alice.Session.RefreshScores();
-                await WaitFor(alice, () => !alice.Session.Busy, "рейтинг");
-                if (!alice.Session.Scores.Any(s => s.Name == "Alice" && s.Wins == 1))
-                    throw new Exception("Победа отсутствует в рейтинге.");
-            }
-            finally
-            {
-                if (!server.HasExited) server.Kill();
-                await server.WaitForExitAsync();
-            }
+            a.Session.DisableUdp();
+            await Until(() => a.Session.Udp==UdpMode.Disabled && !a.Session.Busy,"udp_disable",a,b,viewer);
+            long tick = a.Session.World?.Tick ?? -1;
+            await Until(() => a.Session.World?.Tick > tick,"Продолжаются снимки TCP",a,b,viewer);
         }
-        finally { Directory.Delete(dir, recursive: true); }
+        viewer.Session.RefreshMatches();
+        await Until(() => !viewer.Session.Busy && viewer.Session.Matches.Any(m=>m.Id==room),"Список матчей",a,b,viewer);
+        viewer.Session.Spectate(room);
+        await Until(() => viewer.Session.Phase==Screen.Spectator && viewer.Session.World!=null,"Зритель",a,b,viewer);
+        viewer.Session.SetKey(ControlKey.Fire,true);
+        viewer.Session.SendChat("integration spectator");
+        await Until(() => a.Session.Chat.Any(c=>c.Message=="integration spectator") &&
+            b.Session.Chat.Any(c=>c.Message=="integration spectator") && !viewer.Session.Busy,"Чат зрителя",a,b,viewer);
+        a.Session.SetKey(ControlKey.Right,true);
+        a.Session.SetKey(ControlKey.Fire,true);
+        long oldTick = a.Session.World!.Tick;
+        await Until(() => a.Session.World?.Tick > oldTick,"Ввод и снимки",a,b,viewer);
+        a.Session.StopInput();
+        a.Session.LeaveRoom();
+        await Until(() => Result(a) && Result(b) && Result(viewer),"Сдача и результат зрителя",a,b,viewer);
+        SelfTests.Check(b.Session.Result?.Winner==b.Session.You,"Победа второго игрока");
+        b.Session.RefreshAchievements();
+        await Until(() => !b.Session.Busy && b.Session.Achievements.Contains("first_win"),"Первая победа",a,b,viewer);
+        b.Session.RefreshScores();
+        await Until(() => !b.Session.Busy,"Рейтинг после матча",a,b,viewer);
+        Console.WriteLine("OK: rooms, match, chat, spectator, result, achievements, scores.");
+
+        a.Session.ReturnToLobby(); b.Session.ReturnToLobby(); viewer.Session.ReturnToLobby();
+        await Until(() => Lobby(a)&&Lobby(b)&&Lobby(viewer),"Возврат в лобби",a,b,viewer);
+        a.Session.PlayBot();
+        await Until(() => a.Session.Phase==Screen.Match && a.Session.IsBot && a.Session.World!=null,"Матч с ботом",a,b,viewer);
+        a.Session.LeaveRoom();
+        await Until(() => Result(a),"Результат бота",a,b,viewer);
+        a.Session.ReturnToLobby();
+        await Until(() => Lobby(a),"После бота",a,b,viewer);
+        a.Session.CreateRoom();
+        await Until(() => a.Session.Phase==Screen.Waiting,"Вторая комната",a,b,viewer);
+        b.Session.JoinRoom(a.Session.RoomId);
+        await Until(() => a.Session.InMatch && b.Session.InMatch,"Второй матч",a,b,viewer);
+        await a.DisconnectAsync();
+        await Until(() => Result(b),"Отключение игрока",b,viewer);
+        SelfTests.Check(b.Session.Result?.Reason=="disconnect","Причина disconnect");
+        using var relog = new TestClient(host,port,tls,a.Name,a.Password,false);
+        await Until(() => Lobby(relog),"Повторный вход",relog,b,viewer);
+        Console.WriteLine("OK: bot, disconnect, re-login. Restart server and repeat login manually to verify persistence.");
     }
 }

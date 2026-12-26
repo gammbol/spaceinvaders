@@ -7,7 +7,7 @@ public record Projectile(float X, float Y, int Owner);
 public record Barrier(float X, float Y, int Hp);
 
 // Модель полного снимка. Здесь НЕТ физики и игровой логики.
-public record GameState(long Tick, Player[] Players, Projectile[] Projectiles, Barrier[] Barriers)
+public record GameState(int RoomId, long Tick, Player[] Players, Projectile[] Projectiles, Barrier[] Barriers)
 {
     private static float Coord(JsonElement e, string key)
     {
@@ -31,6 +31,8 @@ public record GameState(long Tick, Player[] Players, Projectile[] Projectiles, B
         var barriers = data.GetProperty("barriers").EnumerateArray()
             .Select(b => new Barrier(Coord(b,"x"), Coord(b,"y"), Range(b,"hp",0,3))).ToArray();
         if (players.Length != 2) throw new InvalidDataException("Ожидалось два игрока.");
-        return new GameState(data.GetProperty("tick").GetInt64(), players, projectiles, barriers);
+        long tick = data.GetProperty("tick").GetInt64();
+        if (tick < 0) throw new InvalidDataException("Некорректный tick.");
+        return new GameState(data.GetProperty("room_id").GetInt32(), tick, players, projectiles, barriers);
     }
 }

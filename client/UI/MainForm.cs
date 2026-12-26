@@ -14,17 +14,19 @@ public sealed partial class MainForm : Form, IMessageFilter
 
     public MainForm()
     {
-        Text = "Space Invaders 1v1 — Orbital Duel";
+        Text = "Space Invaders 1v1 — Orbital Duel / v2";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(1160, 790);
-        MinimumSize = new Size(900, 650);
+        ClientSize = new Size(1220, 800);
+        MinimumSize = new Size(920, 680);
         Font = new Font("Segoe UI", 10);
         BackColor = Background;
         ForeColor = Color.White;
-        session = new ClientSession(packet => network?.Send(packet) == true);
+        session = new ClientSession(packet => network?.Send(packet) == true,
+            (generation, id, key, port) => (network ?? throw new IOException("Нет соединения."))
+                .StartUdp(generation, id, key, port),
+            generation => network?.MarkUdpReady(generation), () => network?.StopUdp());
         BuildInterface();
         RenderSession();
-
         timer.Tick += (_, _) => ProcessNetwork();
         timer.Start();
         Application.AddMessageFilter(this);
@@ -42,19 +44,37 @@ public sealed partial class MainForm : Form, IMessageFilter
         catch (Exception ex) { ResetConnection(ex.Message); }
     }
 
-    private void ConnectToServer()
+    private void ConnectToServer(bool register)
     {
         string host = hostBox.Text.Trim();
         string name = nameBox.Text.Trim();
+        string password = passwordBox.Text;
         if (string.IsNullOrWhiteSpace(host))
-        { ResetConnection("Введите адрес сервера."); return; }
+        { ResetConnection("Введите IPv4-адрес или имя сервера."); return; }
         if (!int.TryParse(portBox.Text, out int port) || port is < 1 or > 65535)
         { ResetConnection("Порт должен быть от 1 до 65535."); return; }
         if (!ClientMessages.ValidName(name))
         { ResetConnection("Имя: 1–24 латинские буквы, цифры или _."); return; }
+        if (!ClientMessages.ValidPassword(password))
+        { ResetConnection("Пароль: 8–128 байт UTF-8 без NUL."); return; }
+        string tlsName = tlsNameBox.Text.Trim();
+        if (tlsName.Length == 0) tlsName = host;
+        string? trustPath = certBox.Text.Length == 0 ? null : certBox.Text;
         network = new NetworkClient();
-        session.Begin(name);
-        _ = network.Start(host, port);
+        session.Begin(name, password, register);
+        passwordBox.Clear();
+        _ = network.Start(host, port, new TlsSettings(tlsName, trustPath));
+    }
+
+    private void ChooseCertificate()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Публичный доверенный сертификат сервера или CA",
+            Filter = "Сертификаты (*.cer;*.crt;*.pem)|*.cer;*.crt;*.pem|Все файлы|*.*",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) == DialogResult.OK) certBox.Text = dialog.FileName;
     }
 
     private void ProcessNetwork()
@@ -70,14 +90,10 @@ public sealed partial class MainForm : Form, IMessageFilter
                 if (e.Type == "disconnected") { ResetConnection(e.Message); return; }
                 session.Handle(e);
             }
-            if (session.TimedOut)
-            {
-                ResetConnection("Сервер не ответил вовремя. Команда: " + session.Pending);
-                return;
-            }
+            session.Poll();
             RenderSession();
         }
-        catch (Exception ex) { ResetConnection("Ошибка протокола: " + ex.Message); }
+        catch (Exception ex) { ResetConnection("Ошибка: " + ex.Message); }
     }
 
     private void JoinRoom()
@@ -85,9 +101,18 @@ public sealed partial class MainForm : Form, IMessageFilter
         if (roomList.SelectedItems.Count == 1)
             session.JoinRoom((int)roomList.SelectedItems[0].Tag!);
     }
-
-    private void Surrender()
+    private void Spectate()
     {
+        if (matchList.SelectedItems.Count == 1)
+            session.Spectate((int)matchList.SelectedItems[0].Tag!);
+    }
+    private void SendChat()
+    {
+        if (session.SendChat(chatInput.Text)) chatInput.Clear();
+    }
+    private void SurrenderOrLeave()
+    {
+        if (session.Phase == Screen.Spectator) { session.LeaveRoom(); return; }
         if (MessageBox.Show("Покинуть матч? Сопернику будет засчитана победа.",
             "Сдача матча", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes
             && session.Phase == Screen.Match)
@@ -108,15 +133,16 @@ public sealed partial class MainForm : Form, IMessageFilter
         NetworkClient? old = network;
         network = null;
         old?.Dispose();
+        passwordBox.Clear();
         session.Reset(message);
         RenderSession();
     }
 
-    // IMessageFilter перехватывает стрелки и пробел даже при фокусе на кнопке.
+    // Перехватываем полное состояние ввода только у игрока, не в поле чата.
     public bool PreFilterMessage(ref Message m)
     {
         if (session.Phase != Screen.Match || Form.ActiveForm != this ||
-            session.Pending == "left_room" || m.Msg is not (0x0100 or 0x0101)) return false;
+            chatInput.Focused || session.Pending == "left_room" || m.Msg is not (0x0100 or 0x0101)) return false;
         ControlKey? key = ((Keys)m.WParam.ToInt32()) switch
         {
             Keys.Left => ControlKey.Left, Keys.Right => ControlKey.Right,
