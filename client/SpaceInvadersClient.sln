@@ -1,0 +1,28 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SpaceInvadersClient", "SpaceInvadersClient.csproj", "{9689BE28-8F90-4BC5-988B-D080FE81048D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SpaceInvadersClient.Tests", "TestRunner\SpaceInvadersClient.Tests.csproj", "{234C8CF0-B1AA-441A-ACAF-269DAC5DD501}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{9689BE28-8F90-4BC5-988B-D080FE81048D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9689BE28-8F90-4BC5-988B-D080FE81048D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9689BE28-8F90-4BC5-988B-D080FE81048D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9689BE28-8F90-4BC5-988B-D080FE81048D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{234C8CF0-B1AA-441A-ACAF-269DAC5DD501}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{234C8CF0-B1AA-441A-ACAF-269DAC5DD501}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{234C8CF0-B1AA-441A-ACAF-269DAC5DD501}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{234C8CF0-B1AA-441A-ACAF-269DAC5DD501}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal

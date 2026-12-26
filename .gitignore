@@ -1,0 +1,7 @@
+/build/
+/scores.json
+/scores.json.tmp.*
+/client/**/bin/
+/client/**/obj/
+/client/.vs/
+/client/**/*.user

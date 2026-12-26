@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <!-- The non-UI sources are compiled unchanged, so these checks also run on Linux. -->
+  <ItemGroup>
+    <Compile Include="../Game/*.cs" Link="Game/%(Filename)%(Extension)" />
+    <Compile Include="../Network/*.cs" Link="Network/%(Filename)%(Extension)" />
+    <Compile Include="../Protocol/*.cs" Link="Protocol/%(Filename)%(Extension)" />
+    <Compile Include="../Session/*.cs" Link="Session/%(Filename)%(Extension)" />
+    <Compile Include="../Tests/*.cs" Link="Tests/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
