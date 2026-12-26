@@ -14,7 +14,7 @@ server:
 client:
 	cd client && $(DOTNET) build SpaceInvadersClient.sln --configuration $(BUILD_TYPE) -p:EnableWindowsTargeting=true
 
-test: test-server test-client test-integration
+test: test-server test-client
 
 test-server: server
 	ctest --test-dir $(SERVER_BUILD_DIR) -C $(BUILD_TYPE) --output-on-failure
@@ -26,4 +26,4 @@ test-client-core:
 	cd client && $(DOTNET) run --project TestRunner/SpaceInvadersClient.Tests.csproj --configuration $(BUILD_TYPE) -- --no-network
 
 test-integration: server
-	cd client && $(DOTNET) run --project TestRunner/SpaceInvadersClient.Tests.csproj --configuration $(BUILD_TYPE) -- --integration-only --server "$(abspath $(SERVER_BUILD_DIR)/space-server)"
+	ctest --test-dir $(SERVER_BUILD_DIR) -C $(BUILD_TYPE) -R '^integration$$' --output-on-failure

@@ -1,4 +1,5 @@
 #include "game.hpp"
+#include "bot.hpp"
 #include <cassert>
 #include <iostream>
 using namespace game;
@@ -25,5 +26,18 @@ int main() {
     Match battle; battle.players[0].input.fire = true;
     for (int i = 0; i < 300 && battle.winner == -2; ++i) battle.step();
     assert(battle.winner == 0 && battle.players[1].lives == 0);
+    Match bot;
+    bot.players[0].x = 600;
+    auto aim = bot_input(bot, 1);
+    assert(aim.move == 1 && aim.fire);
+    bot.projectiles.push_back({bot.players[1].x, bot.players[1].y - 50, 0});
+    auto dodge = bot_input(bot, 1);
+    assert(dodge.move == -1 && dodge.fire);
+    Match bot_match;
+    for (int i = 0; i < 300 && bot_match.winner == -2; ++i) {
+        bot_match.players[1].input = bot_input(bot_match, 1);
+        bot_match.step();
+    }
+    assert(bot_match.winner == 1);
     std::cout << "game tests passed\n";
 }

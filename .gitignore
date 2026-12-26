@@ -5,3 +5,7 @@
 /client/**/obj/
 /client/.vs/
 /client/**/*.user
+
+/data/
+__pycache__/
+*.pyc
